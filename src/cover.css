@@ -1,0 +1,61 @@
+.cover {
+  position: relative;
+  width: 1600px;
+  height: 1000px;
+  overflow: hidden;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: 560px 1fr;
+  align-items: center;
+  gap: 64px;
+  padding: 0 0 0 112px;
+}
+
+.cover .field::after { display: none; }
+.cover .field { filter: brightness(1.9) saturate(1.25); } /* lift the contours for a still image */
+
+.cover-copy { display: grid; justify-items: start; gap: 20px; }
+
+.cover-mark {
+  width: 56px; height: 56px; border-radius: 15px;
+  background: conic-gradient(from 210deg, var(--accent), var(--accent-text), var(--accent-solid), var(--accent));
+  box-shadow: 0 0 60px color-mix(in oklch, var(--accent) 55%, transparent);
+}
+
+.cover h1 {
+  margin: 4px 0 0;
+  font-size: 124px;
+  letter-spacing: -0.05em;
+  line-height: 0.95;
+}
+
+.cover-copy p {
+  margin: 0;
+  max-width: 460px;
+  font-size: 26px;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.cover-swatches { display: flex; gap: 12px; margin-top: 16px; }
+.cover-swatches span {
+  width: 30px; height: 30px; border-radius: 50%;
+  border: 1px solid rgb(255 255 255 / 0.18);
+}
+.cover-swatches span.is-on { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--text); }
+
+.cover-copy code { font-size: 16px; color: var(--accent-text); }
+
+/* The product panel bleeds off the right and bottom edges, like a window seen up close. */
+.cover-panel {
+  align-self: start;
+  margin-top: 112px;
+  width: 900px;
+  height: 1000px;
+  border-radius: 18px 0 0 0;
+  border-right: 0;
+  border-bottom: 0;
+  background: color-mix(in oklch, var(--surface) 92%, transparent);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 40px 120px -20px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 255 255 / 0.04);
+}
