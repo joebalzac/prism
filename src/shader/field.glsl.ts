@@ -15,8 +15,8 @@ void main() {
  * Everything is black except the dust. A soft beam falls on the top of the
  * planet; each pulse turns the beam up, and the pointer is a second flashlight
  * that lights the dust around it and shows the planet's surface underneath.
- * The dust is thousands of tiny specks in the brand's three glow colors,
- * drifting up through slowly curling clouds.
+ * Thin clouds of dust in the brand's three glow colors curl up off the planet,
+ * and micro particles hang in the beam, like dust in a ray of sunlight.
  */
 export const fragmentShader = /* glsl */ `
 precision highp float;
@@ -76,9 +76,26 @@ float specks(vec2 fc, float size, float speed, float seed, float density, out fl
   vec2 at = vec2(hash(id + seed + 1.7), hash(id + seed + 3.1)) * 0.6 + 0.2;
   float dotShape = smoothstep(0.42, 0.0, length(f - at));
   float on = step(1.0 - density, h);
-  float twinkle = 0.55 + 0.45 * sin(uTime * (1.2 + h * 2.6) + h * 40.0);
+  // Brightness breathes slowly and only a little: powder, not glitter.
+  float breathe = 0.88 + 0.12 * sin(uTime * (0.3 + h * 0.4) + h * 40.0);
   pick = hash(id + seed + 5.3);
-  return dotShape * on * twinkle;
+  return dotShape * on * breathe;
+}
+
+// Micro particles floating in the light. Sizes are in CSS pixels: one soft,
+// tiny point per cell, each wandering on its own path and at its own depth.
+float micro(vec2 fc, float cell, float radius, vec2 drift, float seed, float density, out float pick) {
+  vec2 g = (fc / uPixelRatio - drift * uTime) / cell;
+  vec2 id = floor(g);
+  float h = hash(id + seed);
+  float k = hash(id + seed + 2.3);
+  vec2 at = vec2(0.5) + 0.3 * vec2(
+    sin(uTime * (0.15 + 0.2 * k) + h * 6.283 + k * 17.0),
+    cos(uTime * (0.12 + 0.2 * h) + k * 6.283 + h * 23.0));
+  float q = length(fract(g) - at) * cell / radius;
+  pick = hash(id + seed + 5.3);
+  float depth = 0.25 + 0.75 * k * k; // most are faint, a few are close to the light
+  return exp(-q * q) * smoothstep(1.0 - density, 1.0 - density + 0.08, h) * depth;
 }
 
 vec3 chalk(float pick) {
@@ -133,17 +150,28 @@ void main() {
   cloud *= 1.0 - inside;
   cloud = clamp(cloud, 0.0, 1.0);
 
-  // Fine dust, and sparser, larger motes. Both only show where light reaches them.
+  // Fine dust keeps to the heart of each cloud, with a rare larger mote.
   float pickA, pickB;
-  // Specks pack densely inside the cloud and thin out at its edges, so the
-  // dust reads as shapes of chalk, not a starfield.
-  float body = smoothstep(0.02, 0.45, cloud);
-  float fine = specks(fc, 2.2, 9.0, 0.0, body * 0.92, pickA);
-  float motes = specks(fc, 5.0, 4.0, 17.0, body * 0.4, pickB);
-  light += (chalk(pickA) * fine * 1.5 + chalk(pickB) * motes * 1.7) * lit;
+  float body = smoothstep(0.06, 0.6, cloud);
+  float fine = specks(fc, 2.0, 4.5, 0.0, body * 0.6, pickA);
+  float motes = specks(fc, 4.0, 2.0, 17.0, body * 0.05, pickB);
+  light += (chalk(pickA) * fine * 0.95 + chalk(pickB) * motes * 0.7) * lit;
   // The chalky haze between the specks, in the same colors.
   vec3 hazeTint = mix(uColor, uColorB, smoothstep(0.2, 0.8, cloud));
-  light += hazeTint * cloud * lit * 0.22;
+  light += hazeTint * cloud * lit * 0.15;
+
+  // ---- Micro particles: they fill the light itself, not just the clouds. ----
+  // They gather where the beam is strongest and drift in loose, uneven currents.
+  float air = smoothstep(-0.35, 0.75, snoise(vec3(p * 2.2 + curl * 0.35, uTime * 0.05)));
+  float shaft = exp(-dot(tb, tb) / 0.075);
+  float glow = clamp(shaft + torch, 0.0, 1.0) * (1.0 - inside);
+  float fill = air * glow * 0.9;
+  vec2 fcW = fc + (pw - p) * uResolution.y * uPixelRatio; // the pointer parts these too
+  float pickC, pickD, pickE;
+  float m1 = micro(fcW, 3.6, 0.5, vec2(0.5, 2.5), 31.0, fill, pickC);
+  float m2 = micro(fcW, 5.5, 0.6, vec2(-0.8, 3.5), 47.0, fill * 0.8, pickD);
+  float m3 = micro(fcW, 14.0, 0.85, vec2(1.0, 5.0), 63.0, fill * 0.4, pickE);
+  light += (chalk(pickC) * m1 + chalk(pickD) * m2 + chalk(pickE) * m3) * lit * (0.35 + 0.65 * glow) * 1.8;
 
   // ---- The planet: black, except where light falls on it. ----
   vec2 sp = fromC / R;
