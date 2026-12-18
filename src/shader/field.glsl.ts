@@ -10,28 +10,27 @@ void main() {
 `;
 
 /**
- * A dark planet rising behind the headline, over a faint topographic field.
+ * Colored chalk dust rising off a dark planet, lit like a flashlight in a dark room.
  *
- * Only its upper half shows, and it turns slowly on a tilted axis. It stays
- * dark: its surface and atmosphere only catch the light when a pulse passes.
- * Pulses rise from the planet and ripple across the whole hero, bending the
- * contour lines as they go. Light is added up, then tone-mapped and dithered,
- * so bright edges roll off softly instead of clipping or banding. Steam curls
- * up off the planet in the brand's colors, and glows as each pulse passes.
+ * Everything is black except the dust. A soft beam falls on the top of the
+ * planet; each pulse turns the beam up, and the pointer is a second flashlight
+ * that lights the dust around it and shows the planet's surface underneath.
+ * The dust is thousands of tiny specks in the brand's three glow colors,
+ * drifting up through slowly curling clouds.
  */
 export const fragmentShader = /* glsl */ `
 precision highp float;
 
 uniform float uTime;
 uniform float uIntensity;       // 0 = idle, 1 = thinking
-uniform vec3  uColor;           // brand accent from the theme engine
-uniform vec3  uColorB;          // accent turned along the hue wheel, lighter
-uniform vec3  uColorC;          // pale highlight for the wavefront
+uniform vec3  uColor;           // brand hue, vivid
+uniform vec3  uColorB;          // brand hue turned along the wheel, lighter
+uniform vec3  uColorC;          // pale highlight
 uniform vec3  uBg;              // background from the theme engine
 uniform vec2  uPointer;         // 0..1 in canvas space
 uniform float uPointerStrength; // eases in and out with movement
 uniform vec2  uResolution;
-uniform float uPixelRatio;      // keeps lines about one CSS pixel wide on any screen
+uniform float uPixelRatio;
 uniform vec3  uPulseAge;        // seconds since each of three pulses started
 uniform vec3  uPulseStrength;   // 0 = slot unused
 uniform float uSpin;            // planet rotation in radians; the pointer can fling it
@@ -40,8 +39,6 @@ uniform float uPointerSpeed;    // 0..1, how fast the pointer is moving
 varying vec2 vUv;
 
 ${simplexNoise3D}
-
-const float WAVE_SPEED = 0.5; // canvas heights per second
 
 float fbm(vec3 p) {
   float sum = 0.0;
@@ -54,7 +51,6 @@ float fbm(vec3 p) {
   return sum;
 }
 
-// Anti-aliased line at every integer value of x, about one CSS pixel wide at any zoom.
 float contour(float x, float width) {
   float d = 0.5 - abs(fract(x) - 0.5);
   return 1.0 - smoothstep(0.0, fwidth(x) * width * uPixelRatio, d);
@@ -70,15 +66,33 @@ float surgeOf(float age, float strength) {
   return strength * smoothstep(0.0, 0.35, age) * exp(-age * 0.8);
 }
 
+// One layer of chalk specks on a pixel grid, drifting upward.
+// density 0..1 is the share of cells holding a speck; pick chooses its color.
+float specks(vec2 fc, float size, float speed, float seed, float density, out float pick) {
+  vec2 g = fc / (size * uPixelRatio) - vec2(0.0, uTime * speed);
+  vec2 id = floor(g);
+  vec2 f = fract(g);
+  float h = hash(id + seed);
+  vec2 at = vec2(hash(id + seed + 1.7), hash(id + seed + 3.1)) * 0.6 + 0.2;
+  float dotShape = smoothstep(0.42, 0.0, length(f - at));
+  float on = step(1.0 - density, h);
+  float twinkle = 0.55 + 0.45 * sin(uTime * (1.2 + h * 2.6) + h * 40.0);
+  pick = hash(id + seed + 5.3);
+  return dotShape * on * twinkle;
+}
+
+vec3 chalk(float pick) {
+  // Mostly brand hue and its turned partner, with a few pale specks.
+  return pick < 0.46 ? uColor : pick < 0.86 ? uColorB : uColorC;
+}
+
 void main() {
   float aspect = uResolution.x / uResolution.y;
   vec2 p = vec2((vUv.x - 0.5) * aspect, vUv.y - 0.5);
   vec2 m = vec2((uPointer.x - 0.5) * aspect, uPointer.y - 0.5);
-  float px = 1.0 / uResolution.y;
+  vec2 fc = gl_FragCoord.xy;
 
-  float t = uTime * (0.025 + 0.09 * uIntensity);
-
-  // The planet: low and large, so only its upper half shows. Narrow screens get a smaller one.
+  // The planet: low and large, so only its upper half shows.
   float R = min(0.66, 0.12 + aspect * 0.42);
   vec2 C = vec2(0.0, -0.5 - R * 0.1);
   vec2 fromC = p - C;
@@ -87,124 +101,72 @@ void main() {
   float aa = fwidth(d);
   float inside = 1.0 - smoothstep(R - aa, R + aa, d);
 
-  // The pointer stirs the steam like a hand through vapor: it parts around the
-  // cursor and churns, more when it moves fast.
-  vec2 toM = p - m;
-  float near = exp(-dot(toM, toM) / 0.018) * uPointerStrength;
-  float stir = 0.035 + 0.11 * uPointerSpeed;
-  vec2 churn = vec2(snoise(vec3(toM * 16.0, uTime * 2.5)), snoise(vec3(toM * 16.0 + 9.3, uTime * 2.5)));
-  vec2 pw = p + (normalize(toM + 1e-5) * stir + churn * 0.012 * (1.0 + 3.0 * uPointerSpeed)) * near;
-  float dw = length(pw - C);
-  vec2 dirW = (pw - C) / max(dw, 1e-4);
-
-  // Pulses no longer draw rings. Each one is a surge of energy that swells
-  // and fades, making the planet and its steam flare together.
   float surge = surgeOf(uPulseAge.x, uPulseStrength.x)
               + surgeOf(uPulseAge.y, uPulseStrength.y)
               + surgeOf(uPulseAge.z, uPulseStrength.z);
 
+  // ---- Light. A soft beam on the planet's crown, and the pointer's flashlight. ----
+  vec2 beamC = C + vec2(0.0, R + 0.06);
+  vec2 tb = (p - beamC) * vec2(0.7, 1.0);
+  float beam = exp(-dot(tb, tb) / 0.3);
+  vec2 tm = p - m;
+  float torch = exp(-dot(tm, tm) / 0.022) * uPointerStrength;
+  float lit = beam * (0.55 + 0.2 * uIntensity + 1.3 * surge) + torch * 1.8;
+
+  // The pointer parts the dust as it moves, like a hand through chalk.
+  float near = exp(-dot(tm, tm) / 0.018) * uPointerStrength;
+  vec2 churn = vec2(snoise(vec3(tm * 16.0, uTime * 2.5)), snoise(vec3(tm * 16.0 + 9.3, uTime * 2.5)));
+  vec2 pw = p + (normalize(tm + 1e-5) * (0.03 + 0.09 * uPointerSpeed) + churn * 0.01) * near;
+  float dw = length(pw - C);
+  vec2 dirW = (pw - C) / max(dw, 1e-4);
+
   vec3 light = vec3(0.0);
 
-  // ---- The flat field, bent by passing waves. ----
-  vec2 pb = p;
-  float dm = length(p - m);
-  float lift = exp(-dm * dm * 9.0) * uPointerStrength;
-  vec2 q = vec2(fbm(vec3(pb * 1.1, t)), fbm(vec3(pb * 1.1 + 5.2, t)));
-  float h = fbm(vec3(pb * 1.35 + q * 0.65, t * 0.7)) + lift * 0.3;
-  float x = h * 15.0;
-  float minor = contour(x, 1.1);
-  float major = contour(x / 5.0, 1.4);
-  float fade = smoothstep(0.0, 0.6, vUv.y) * (1.0 - 0.35 * smoothstep(0.6, 1.0, vUv.y));
-  float energy = 0.45 + 0.35 * uIntensity;
-  // The wake makes the lines glow for a moment as it passes over them.
-  float fieldLines = (minor * 0.08 + major * 0.2) * fade * energy + lift * minor * 0.15;
-  vec3 fieldTint = mix(uColor, uColorB, smoothstep(-0.2, 0.6, p.y));
-  light += fieldTint * fieldLines * (1.0 - inside);
+  // ---- The dust cloud: where the specks live. ----
+  float rise = max(dw - R, 0.0);
+  vec2 curl = vec2(snoise(vec3(p * 2.0, uTime * 0.1)), snoise(vec3(p * 2.0 + 4.7, uTime * 0.1)));
+  vec3 sq = vec3(dirW * 3.0 + curl * 0.4, rise * 4.0 - uTime * 0.22);
+  float cloud = pow(1.0 - abs(snoise(sq)), 3.0) * 0.8 + pow(1.0 - abs(snoise(sq * 2.1 + 3.3)), 4.0) * 0.4;
+  cloud *= 0.45 + 0.55 * snoise(vec3(dirW * 1.4, uTime * 0.06)); // thicker in some places
+  cloud *= smoothstep(0.0, 0.015, rise) * exp(-rise / 0.2);     // born at the surface, thins as it rises
+  cloud *= smoothstep(-0.35, 0.6, dirW.y);                       // rises off the top, not the sides
+  cloud *= 1.0 - inside;
+  cloud = clamp(cloud, 0.0, 1.0);
 
-  // ---- The rings, outside the planet. Pale at the front, brand color behind. ----
+  // Fine dust, and sparser, larger motes. Both only show where light reaches them.
+  float pickA, pickB;
+  // Specks pack densely inside the cloud and thin out at its edges, so the
+  // dust reads as shapes of chalk, not a starfield.
+  float body = smoothstep(0.02, 0.45, cloud);
+  float fine = specks(fc, 2.2, 9.0, 0.0, body * 0.92, pickA);
+  float motes = specks(fc, 5.0, 4.0, 17.0, body * 0.4, pickB);
+  light += (chalk(pickA) * fine * 1.5 + chalk(pickB) * motes * 1.7) * lit;
+  // The chalky haze between the specks, in the same colors.
+  vec3 hazeTint = mix(uColor, uColorB, smoothstep(0.2, 0.8, cloud));
+  light += hazeTint * cloud * lit * 0.22;
 
-  // ---- The planet. ----
+  // ---- The planet: black, except where light falls on it. ----
   vec2 sp = fromC / R;
   float z = sqrt(max(0.0, 1.0 - dot(sp, sp)));
   vec3 n = vec3(sp, z);
-
-  // Turn on a tilted axis, like a planet.
-  float spin = uSpin;
-  float cs = cos(spin), ss = sin(spin);
+  float cs = cos(uSpin), ss = sin(uSpin);
   vec3 nr = vec3(cs * n.x + ss * n.z, n.y, -ss * n.x + cs * n.z);
   float tilt = 0.42, ct = cos(tilt), st = sin(tilt);
   nr = vec3(nr.x, ct * nr.y - st * nr.z, st * nr.y + ct * nr.z);
-
-  // Sun up and to the left, leaning a little toward the pointer.
-  vec3 sun = normalize(vec3(mix(vec2(-0.55, 0.7), m - C, 0.25 * uPointerStrength), 0.5));
-  float ndl = max(dot(n, sun), 0.0);
-
-  // The surface drifts slowly on its own, like weather.
   float hs = fbm(nr * 2.1 + vec3(0.0, 0.0, uTime * 0.025));
-  float land = smoothstep(-0.02, 0.12, hs);
-  float surfaceLines = contour(hs * 9.0, 1.0) * smoothstep(0.0, 0.35, z);
+  float lines = contour(hs * 9.0, 1.0) * smoothstep(0.0, 0.35, z);
 
-  // How lit the surface is by the current surge.
-  float hit = surge * 0.8;
+  // The flashlight shows the surface turning under it; pulses hint at it.
+  float onSurface = torch * 0.55 + beam * surge * 0.12;
+  light += mix(uColor, uColorB, smoothstep(-0.02, 0.12, hs)) * lines * onSurface * inside;
+  // A thin rim where the light catches the edge.
+  float fres = pow(1.0 - z, 5.0);
+  light += mix(uColorB, uColorC, 0.4) * fres * (beam * (0.25 + 0.9 * surge) + torch) * 0.6 * inside;
 
-  // Always there, but barely: enough to see it turning.
-  vec3 surface = uColor * surfaceLines * 0.045 * (0.35 + ndl);
-  // Lit by the pulse: lines in two hues, with land glowing faintly beneath.
-  vec3 lineHue = mix(uColor, uColorB, land);
-  surface += lineHue * surfaceLines * hit * (0.35 + 0.65 * ndl) * 0.9;
-  surface += mix(uColor, uColorB, 0.5) * land * surge * 0.04;
-
-  // Atmosphere: a thin limb that's brightest toward the sun, and flares when a ring crosses it.
-  float fres = pow(1.0 - z, 4.0);
-  float sunSide = smoothstep(-0.4, 0.9, dot(normalize(sp + 1e-4), normalize(sun.xy)));
-  // The atmosphere breathes: its brightness shifts slowly around the limb.
-  float breathe = 0.7 + 0.6 * (0.5 + 0.5 * snoise(vec3(dir * 2.6, uTime * 0.22)));
-  vec3 limb = mix(uColor, uColorB, sunSide) * fres * (0.08 + 0.28 * sunSide) * breathe;
-  limb += mix(uColorB, uColorC, 0.5) * fres * surge * 1.1;
-
-  light += (surface + limb) * inside;
-
-  // Haze just outside the limb: tight and bright, then wide and faint.
-  float above = max(d - R, 0.0);
-  float haze = exp(-above / 0.012) * 0.18 + exp(-above / 0.12) * 0.05;
-  haze *= (1.0 - inside) * (0.5 + 0.5 * smoothstep(-0.6, 0.9, dot(dir, normalize(sun.xy)))) * breathe;
-  haze *= 1.0 + 1.4 * surge;
-  light += mix(uColorB, uColor, 0.4) * haze;
-
-  // ---- Steam rising off the planet. ----
-  // Wisps flow outward from the surface and curl as they rise. They're
-  // ridged noise, so they read as thin streaks of vapor rather than fog.
-  float rise = max(dw - R, 0.0);
-  vec2 curl = vec2(snoise(vec3(p * 2.2, uTime * 0.12)), snoise(vec3(p * 2.2 + 4.7, uTime * 0.12)));
-  vec3 sq = vec3(dirW * 3.2 + curl * 0.35, rise * 5.0 - uTime * 0.32);
-  // Sharp ridges: high powers keep the wisps thin and crisp-edged.
-  float wisp = pow(1.0 - abs(snoise(sq)), 7.0);
-  float wisp2 = pow(1.0 - abs(snoise(sq * vec3(2.1, 2.1, 1.6) + 3.3)), 9.0);
-  float plume = 0.45 + 0.55 * snoise(vec3(dir * 1.4, uTime * 0.07)); // where the steam is thickest
-  float steam = (wisp * 0.9 + wisp2 * 0.55) * plume;
-  steam *= smoothstep(0.0, 0.02, rise) * exp(-rise / 0.19);   // born at the surface, thins as it rises
-  steam *= smoothstep(-0.35, 0.6, dir.y);                      // rises off the top, not the sides
-  steam *= (1.0 - inside) * breathe;
-  // Vivid color by density: the brand hue at the thin edges, the turned hue in
-  // the body, and a pale hot core where wisps are densest.
-  float dense = clamp(steam * 2.2, 0.0, 1.0);
-  vec3 steamTint = mix(uColor, uColorB, smoothstep(0.15, 0.6, dense));
-  steamTint = mix(steamTint, uColorC, smoothstep(0.7, 1.0, dense) * 0.7);
-  // Rising steam shifts slowly from the turned hue back to the brand hue.
-  steamTint = mix(steamTint, uColor, smoothstep(0.05, 0.3, rise) * 0.5);
-  float steamGlow = 0.55 + 1.5 * surge;
-  light += steamTint * steam * steamGlow;
-
-  // Faint dot grid in screen space: a nod to graph paper.
-  vec2 cell = mod(gl_FragCoord.xy, 24.0) - 12.0;
-  float dotMask = 1.0 - smoothstep(0.7, 1.5, length(cell));
-  light += vec3(dotMask * 0.02 * fade * (1.0 - inside));
-
-  // ---- Compose: the planet is darker than the sky, light is tone-mapped on top. ----
-  vec3 base = mix(uBg, uBg * 0.4, inside);
-  vec3 col = base + (1.0 - exp(-light * 1.35));
-  // Dither to hide banding in the soft gradients.
-  col += (hash(gl_FragCoord.xy + fract(uTime) * 61.0) - 0.5) / 255.0;
+  // ---- Compose. Pure dark, light tone-mapped on top, a hair of dither. ----
+  vec3 base = mix(uBg * 0.7, uBg * 0.35, inside);
+  vec3 col = base + (1.0 - exp(-light * 1.3));
+  col += (hash(fc + fract(uTime) * 61.0) - 0.5) / 400.0;
 
   gl_FragColor = vec4(col, 1.0);
 }
