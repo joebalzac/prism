@@ -93,12 +93,32 @@ code, pre { font-family: var(--font-mono); }
 .theme-control { display: flex; align-items: center; gap: 10px; }
 .swatches { display: flex; gap: 6px; }
 .swatch {
-  width: 18px; height: 18px; border-radius: 50%; padding: 0; cursor: pointer;
-  border: 1px solid color-mix(in oklch, white 18%, transparent);
-  transition: transform 0.2s var(--ease), box-shadow 0.2s var(--ease);
+  position: relative; width: 18px; height: 18px; border-radius: 50%; padding: 0; cursor: pointer;
+  border: 0;
+  /* A small glowing gem: pale highlight, brand body, the turned hue in the shadow. */
+  background:
+    radial-gradient(circle at 32% 28%, color-mix(in oklch, var(--sw-c) 85%, transparent) 0 14%, transparent 46%),
+    radial-gradient(circle at 70% 78%, var(--sw-b), transparent 62%),
+    linear-gradient(150deg, var(--sw-a), var(--sw) 70%);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklch, white 22%, transparent),
+    inset 0 -2px 4px color-mix(in oklch, black 35%, transparent),
+    0 0 0 0 transparent;
+  transition: transform 0.2s var(--ease), box-shadow 0.25s var(--ease);
 }
-.swatch:hover { transform: scale(1.12); }
-.swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--text); }
+.swatch:hover {
+  transform: scale(1.14);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklch, white 28%, transparent),
+    inset 0 -2px 4px color-mix(in oklch, black 35%, transparent),
+    0 0 12px 1px color-mix(in oklch, var(--sw-a) 55%, transparent);
+}
+.swatch[aria-pressed="true"] {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklch, white 28%, transparent),
+    0 0 0 2px var(--bg), 0 0 0 3.5px var(--sw-a),
+    0 0 14px 2px color-mix(in oklch, var(--sw-a) 45%, transparent);
+}
 
 .hex-input {
   display: flex; align-items: center; gap: 6px;

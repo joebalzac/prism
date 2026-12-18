@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import type { CSSProperties } from "react";
+import { glowPalette } from "../theme/engine";
 import { PRESETS } from "../theme/presets";
 
 interface Props {
@@ -7,6 +9,12 @@ interface Props {
 }
 
 const HEX = /^#?[0-9a-f]{6}$/i;
+
+/** Each swatch previews the light the shader will make from it, not just the flat color. */
+const swatchStyle = (hex: string) => {
+  const g = glowPalette(hex);
+  return { "--sw": hex, "--sw-a": g.a, "--sw-b": g.b, "--sw-c": g.c } as CSSProperties;
+};
 
 export function ThemeControl({ value, onChange }: Props) {
   const [draft, setDraft] = useState(value);
@@ -24,7 +32,7 @@ export function ThemeControl({ value, onChange }: Props) {
             key={p.value}
             type="button"
             className="swatch"
-            style={{ background: p.value }}
+            style={swatchStyle(p.value)}
             aria-label={`Use ${p.name}`}
             aria-pressed={value.toLowerCase() === p.value}
             onClick={() => onChange(p.value)}

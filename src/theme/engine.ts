@@ -186,3 +186,23 @@ export const formatOklch = (c: Oklch) =>
   `oklch(${(c.l * 100).toFixed(1)}% ${c.c.toFixed(3)} ${(c.h ?? 0).toFixed(0)})`;
 
 export const toHex = hex;
+
+/**
+ * Colors for light, not for surfaces. A glow on a dark background reads as
+ * richer when it's near the edge of the gamut, so each of these asks for more
+ * chroma than sRGB can show and lets clampChroma find the most vivid fit.
+ * - a: the brand hue, at an emissive lightness
+ * - b: turned 48° along the hue wheel and lifted, for depth and gradients
+ * - c: a pale highlight, for the brightest edges
+ */
+export function glowPalette(input: string) {
+  const base = parseColor(input);
+  if (!base) return { a: input, b: input, c: "#ffffff" };
+  const h = base.h ?? 0;
+  // Near-grey brands stay near-grey: only boost colors that have a hue to begin with.
+  const vivid = base.c < 0.03 ? base.c : 0.4;
+  const a = inGamut({ mode: "oklch", l: Math.min(0.78, Math.max(0.62, base.l)), c: vivid, h });
+  const b = inGamut({ mode: "oklch", l: Math.min(0.84, Math.max(0.7, base.l + 0.1)), c: vivid, h: h + 48 });
+  const c = inGamut({ mode: "oklch", l: 0.93, c: Math.min(base.c, 0.08), h: h - 24 });
+  return { a: hex(a), b: hex(b), c: hex(c) };
+}

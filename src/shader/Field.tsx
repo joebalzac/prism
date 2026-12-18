@@ -1,7 +1,7 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { clampChroma, converter, formatHex } from "culori";
+import { glowPalette } from "../theme/engine";
 import { fragmentShader, vertexShader } from "./field.glsl";
 
 export type FieldState = "idle" | "thinking" | "done";
@@ -26,21 +26,6 @@ const usePrefersReducedMotion = () => {
   }, []);
   return reduced;
 };
-
-const toOklch = converter("oklch");
-
-/**
- * Two companions for the brand color, made in OKLCH so they stay in key:
- * one turned along the hue wheel and lifted, one pale highlight for wavefronts.
- */
-function companions(hex: string) {
-  const c = toOklch(hex);
-  if (!c) return { b: hex, c: "#ffffff" };
-  const h = c.h ?? 0;
-  const b = clampChroma({ mode: "oklch", l: Math.min(0.82, Math.max(0.62, c.l + 0.1)), c: c.c * 0.95, h: h + 48 }, "oklch");
-  const pale = clampChroma({ mode: "oklch", l: 0.9, c: Math.min(c.c, 0.12) * 0.6, h: h - 24 }, "oklch");
-  return { b: formatHex(b) ?? hex, c: formatHex(pale) ?? "#ffffff" };
-}
 
 function supportsWebGL() {
   try {
@@ -75,9 +60,9 @@ function Surface({ state, color, background, reduced }: Props & { reduced: boole
     () => ({
       uTime: { value: 12 },
       uIntensity: { value: 0 },
-      uColor: { value: new THREE.Color(color) },
-      uColorB: { value: new THREE.Color(companions(color).b) },
-      uColorC: { value: new THREE.Color(companions(color).c) },
+      uColor: { value: new THREE.Color(glowPalette(color).a) },
+      uColorB: { value: new THREE.Color(glowPalette(color).b) },
+      uColorC: { value: new THREE.Color(glowPalette(color).c) },
       uBg: { value: new THREE.Color(background) },
       uPointer: { value: new THREE.Vector2(0.5, 0.6) },
       uPointerStrength: { value: 0 },
@@ -93,10 +78,11 @@ function Surface({ state, color, background, reduced }: Props & { reduced: boole
 
   // Theme changes: update uniforms, no re-render, no new material.
   useEffect(() => {
-    uniforms.uColor.value.set(color);
-    const extra = companions(color);
-    uniforms.uColorB.value.set(extra.b);
-    uniforms.uColorC.value.set(extra.c);
+    // The shader draws light, so it gets the vivid glow palette, not surface tokens.
+    const glow = glowPalette(color);
+    uniforms.uColor.value.set(glow.a);
+    uniforms.uColorB.value.set(glow.b);
+    uniforms.uColorC.value.set(glow.c);
     uniforms.uBg.value.set(background);
     invalidate();
   }, [color, background, uniforms, invalidate]);
