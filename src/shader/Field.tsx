@@ -12,6 +12,8 @@ interface Props {
   background: string; // hex, from the theme engine
   /** Cap on pixel density. 1.5 by default; raise it for still renders like covers. */
   maxDpr?: number;
+  /** For still renders: hold one pulse at this age, in seconds, and stop the clock. */
+  freezePulseAt?: number;
 }
 
 const usePrefersReducedMotion = () => {
@@ -40,10 +42,13 @@ function supportsWebGL() {
  * React owns state; the shader reads it through uniforms. Changing a uniform
  * never re-renders React, so the animation costs nothing on the React side.
  */
-function Surface({ state, color, background, reduced }: Props & { reduced: boolean }) {
+function Surface({ state, color, background, reduced, freezePulseAt }: Props & { reduced: boolean }) {
+  const frozen = freezePulseAt !== undefined;
   const material = useRef<THREE.ShaderMaterial>(null!);
   const { size, gl, invalidate } = useThree();
-  const pointer = useRef({ x: 0.5, y: 0.6, target: 0, strength: 0 });
+  const pointer = useRef({ x: 0.5, y: 0.6, target: 0, strength: 0, speed: 0, lastX: 0.5, lastY: 0.6, lastT: 0 });
+  // Planet rotation: a steady turn plus momentum the pointer adds by moving across it.
+  const spin = useRef({ angle: 0, velocity: 0 });
   // Three pulse slots, reused round-robin. The first pulse comes soon after load.
   const pulses = useRef({ next: 0.5, slot: 0 });
 
@@ -69,8 +74,10 @@ function Surface({ state, color, background, reduced }: Props & { reduced: boole
       uResolution: { value: new THREE.Vector2(1, 1) },
       uPixelRatio: { value: 1 },
       // Reduced motion gets one pulse frozen mid-sweep, so the sphere still shows.
-      uPulseAge: { value: new THREE.Vector3(reduced ? 1.4 : 99, 99, 99) },
-      uPulseStrength: { value: new THREE.Vector3(reduced ? 1 : 0, 0, 0) },
+      uPulseAge: { value: new THREE.Vector3(frozen ? freezePulseAt : reduced ? 1.4 : 99, 99, 99) },
+      uPulseStrength: { value: new THREE.Vector3(frozen || reduced ? 1 : 0, 0, 0) },
+      uSpin: { value: 0 },
+      uPointerSpeed: { value: 0 },
     }),
     // Created once; later changes go straight to the uniforms below.
     [],
@@ -109,9 +116,33 @@ function Surface({ state, color, background, reduced }: Props & { reduced: boole
     const el = gl.domElement;
     const onMove = (e: PointerEvent) => {
       const r = el.getBoundingClientRect();
-      pointer.current.x = (e.clientX - r.left) / r.width;
-      pointer.current.y = 1 - (e.clientY - r.top) / r.height;
-      pointer.current.target = e.clientY < r.bottom ? 1 : 0;
+      const p = pointer.current;
+      const x = (e.clientX - r.left) / r.width;
+      const y = 1 - (e.clientY - r.top) / r.height;
+      const now = e.timeStamp;
+      const dt = Math.max((now - p.lastT) / 1000, 1 / 240);
+      const dx = x - p.lastX;
+      const dy = y - p.lastY;
+      if (now - p.lastT < 100) {
+        // Speed in canvas widths per second, squashed to 0..1 for the shader.
+        p.speed = Math.max(p.speed, Math.min(1, Math.hypot(dx, dy) / dt / 2.5));
+        // Moving across the planet spins it, like rolling a globe under your hand.
+        // Same geometry as the shader: planet center and radius in canvas-height units.
+        const aspect = r.width / r.height;
+        const R = Math.min(0.66, 0.12 + aspect * 0.42);
+        const px = (x - 0.5) * aspect;
+        const py = y - 0.5 + 0.5 + R * 0.1;
+        if (Math.hypot(px, py) < R * 1.08) {
+          spin.current.velocity += ((dx * aspect) / R) * 1.6;
+          spin.current.velocity = Math.max(-4, Math.min(4, spin.current.velocity));
+        }
+      }
+      p.x = x;
+      p.y = y;
+      p.lastX = x;
+      p.lastY = y;
+      p.lastT = now;
+      p.target = e.clientY < r.bottom ? 1 : 0;
     };
     const onLeave = () => (pointer.current.target = 0);
     // A click on the hero's background sends a pulse. Clicks on controls don't.
@@ -133,7 +164,8 @@ function Surface({ state, color, background, reduced }: Props & { reduced: boole
 
   useFrame((_, delta) => {
     const u = material.current.uniforms;
-    const dt = Math.min(delta, 1 / 20); // avoid jumps after a paused tab
+    // A frozen still holds a fixed moment so every render matches.
+    const dt = frozen ? 0 : Math.min(delta, 1 / 20); // avoid jumps after a paused tab
     const target = state === "thinking" ? 1 : state === "done" ? 0.35 : 0;
 
     u.uTime.value += dt;
@@ -144,9 +176,17 @@ function Surface({ state, color, background, reduced }: Props & { reduced: boole
     p.strength += (p.target - p.strength) * (1 - Math.exp(-dt * 4));
     u.uPointer.value.lerp({ x: p.x, y: p.y } as THREE.Vector2, 1 - Math.exp(-dt * 6));
     u.uPointerStrength.value = p.strength;
+    p.speed *= Math.exp(-dt * 3);
+    u.uPointerSpeed.value = p.speed;
+
+    // Steady turn, plus flung momentum that eases off like friction.
+    const s = spin.current;
+    s.angle += dt * (0.035 + 0.03 * u.uIntensity.value) + s.velocity * dt;
+    s.velocity *= Math.exp(-dt * 1.4);
+    u.uSpin.value = s.angle;
 
     // Pulses age every frame; a new one starts on a rhythm that quickens while thinking.
-    if (reduced) return;
+    if (reduced || frozen) return;
     u.uPulseAge.value.addScalar(dt);
     pulses.current.next -= dt;
     if (pulses.current.next <= 0) {

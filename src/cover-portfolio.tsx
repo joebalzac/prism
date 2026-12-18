@@ -12,12 +12,18 @@ import "./styles.css";
 import "./cover-portfolio.css";
 import { SUGGESTED_PROMPTS } from "./genui/agent";
 import Field from "./shader/Field";
-import { applyTheme, createTheme } from "./theme/engine";
+import { applyTheme, createTheme, glowPalette } from "./theme/engine";
 import { PRESETS } from "./theme/presets";
 
 const brand = PRESETS[0].value;
 const theme = createTheme(brand)!;
 applyTheme(theme);
+
+/** Same gem as the live swatches, flattened into one background for a still. */
+const gem = (hex: string) => {
+  const g = glowPalette(hex);
+  return `radial-gradient(circle at 32% 28%, ${g.c} 0 14%, transparent 46%), radial-gradient(circle at 70% 78%, ${g.b}, transparent 62%), linear-gradient(150deg, ${g.a}, ${hex} 70%)`;
+};
 
 function Cover() {
   return (
@@ -29,6 +35,7 @@ function Cover() {
             color={theme.tokens["--accent-hex"]}
             background={theme.tokens["--bg-hex"]}
             maxDpr={4}
+            freezePulseAt={1.05}
           />
           <div className="pc-nav">
             <span className="wordmark">
@@ -37,7 +44,11 @@ function Cover() {
             </span>
             <span className="pc-swatches">
               {PRESETS.map((p) => (
-                <span key={p.value} className={p.value === brand ? "is-on" : undefined} style={{ background: p.value }} />
+                <span
+                  key={p.value}
+                  className={p.value === brand ? "is-on" : undefined}
+                  style={{ background: gem(p.value) }}
+                />
               ))}
             </span>
           </div>

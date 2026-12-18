@@ -33,6 +33,8 @@ uniform vec2  uResolution;
 uniform float uPixelRatio;      // keeps lines about one CSS pixel wide on any screen
 uniform vec3  uPulseAge;        // seconds since each of three pulses started
 uniform vec3  uPulseStrength;   // 0 = slot unused
+uniform float uSpin;            // planet rotation in radians; the pointer can fling it
+uniform float uPointerSpeed;    // 0..1, how fast the pointer is moving
 
 varying vec2 vUv;
 
@@ -109,11 +111,20 @@ void main() {
   float aa = fwidth(d);
   float inside = 1.0 - smoothstep(R - aa, R + aa, d);
 
+  // The pointer disturbs the waves like a finger in water: they bulge around it
+  // and break up a little, more when it moves fast.
+  vec2 toM = p - m;
+  float near = exp(-dot(toM, toM) / 0.018) * uPointerStrength;
+  float stir = 0.035 + 0.11 * uPointerSpeed;
+  vec2 churn = vec2(snoise(vec3(toM * 16.0, uTime * 2.5)), snoise(vec3(toM * 16.0 + 9.3, uTime * 2.5)));
+  vec2 pw = p + (normalize(toM + 1e-5) * stir + churn * 0.012 * (1.0 + 3.0 * uPointerSpeed)) * near;
+  float dw = length(pw - C);
+
   Wave w = Wave(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
   float start = R * 0.35; // pulses begin inside the planet, so they light it first
-  addPulse(w, d, uPulseAge.x, uPulseStrength.x, start, px);
-  addPulse(w, d, uPulseAge.y, uPulseStrength.y, start, px);
-  addPulse(w, d, uPulseAge.z, uPulseStrength.z, start, px);
+  addPulse(w, dw, uPulseAge.x, uPulseStrength.x, start, px);
+  addPulse(w, dw, uPulseAge.y, uPulseStrength.y, start, px);
+  addPulse(w, dw, uPulseAge.z, uPulseStrength.z, start, px);
   // Rings thin out as they travel away from the planet.
   float reach = exp(-max(d - R, 0.0) * 0.9);
 
@@ -149,7 +160,7 @@ void main() {
   vec3 n = vec3(sp, z);
 
   // Turn on a tilted axis, like a planet.
-  float spin = uTime * (0.035 + 0.03 * uIntensity);
+  float spin = uSpin;
   float cs = cos(spin), ss = sin(spin);
   vec3 nr = vec3(cs * n.x + ss * n.z, n.y, -ss * n.x + cs * n.z);
   float tilt = 0.42, ct = cos(tilt), st = sin(tilt);
