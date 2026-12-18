@@ -1,6 +1,7 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
+import { clampChroma, converter, formatHex } from "culori";
 import { fragmentShader, vertexShader } from "./field.glsl";
 
 export type FieldState = "idle" | "thinking" | "done";
@@ -25,6 +26,21 @@ const usePrefersReducedMotion = () => {
   }, []);
   return reduced;
 };
+
+const toOklch = converter("oklch");
+
+/**
+ * Two companions for the brand color, made in OKLCH so they stay in key:
+ * one turned along the hue wheel and lifted, one pale highlight for wavefronts.
+ */
+function companions(hex: string) {
+  const c = toOklch(hex);
+  if (!c) return { b: hex, c: "#ffffff" };
+  const h = c.h ?? 0;
+  const b = clampChroma({ mode: "oklch", l: Math.min(0.82, Math.max(0.62, c.l + 0.1)), c: c.c * 0.95, h: h + 48 }, "oklch");
+  const pale = clampChroma({ mode: "oklch", l: 0.9, c: Math.min(c.c, 0.12) * 0.6, h: h - 24 }, "oklch");
+  return { b: formatHex(b) ?? hex, c: formatHex(pale) ?? "#ffffff" };
+}
 
 function supportsWebGL() {
   try {
@@ -60,13 +76,15 @@ function Surface({ state, color, background, reduced }: Props & { reduced: boole
       uTime: { value: 12 },
       uIntensity: { value: 0 },
       uColor: { value: new THREE.Color(color) },
+      uColorB: { value: new THREE.Color(companions(color).b) },
+      uColorC: { value: new THREE.Color(companions(color).c) },
       uBg: { value: new THREE.Color(background) },
       uPointer: { value: new THREE.Vector2(0.5, 0.6) },
       uPointerStrength: { value: 0 },
       uResolution: { value: new THREE.Vector2(1, 1) },
       uPixelRatio: { value: 1 },
       // Reduced motion gets one pulse frozen mid-sweep, so the sphere still shows.
-      uPulseAge: { value: new THREE.Vector3(reduced ? 0.85 : 99, 99, 99) },
+      uPulseAge: { value: new THREE.Vector3(reduced ? 1.4 : 99, 99, 99) },
       uPulseStrength: { value: new THREE.Vector3(reduced ? 1 : 0, 0, 0) },
     }),
     // Created once; later changes go straight to the uniforms below.
@@ -76,6 +94,9 @@ function Surface({ state, color, background, reduced }: Props & { reduced: boole
   // Theme changes: update uniforms, no re-render, no new material.
   useEffect(() => {
     uniforms.uColor.value.set(color);
+    const extra = companions(color);
+    uniforms.uColorB.value.set(extra.b);
+    uniforms.uColorC.value.set(extra.c);
     uniforms.uBg.value.set(background);
     invalidate();
   }, [color, background, uniforms, invalidate]);
@@ -145,7 +166,7 @@ function Surface({ state, color, background, reduced }: Props & { reduced: boole
     if (pulses.current.next <= 0) {
       const thinking = state === "thinking";
       firePulse(thinking ? 0.8 : 1);
-      pulses.current.next = thinking ? 1.5 : 4;
+      pulses.current.next = thinking ? 1.8 : 4.5;
     }
   });
 
