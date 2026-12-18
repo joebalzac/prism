@@ -141,13 +141,17 @@ void main() {
 
   // ---- The dust cloud: where the specks live. ----
   float rise = max(dw - R, 0.0);
+  float edgeDist = dw - R; // negative just inside the rim
   vec2 curl = vec2(snoise(vec3(p * 2.0, uTime * 0.1)), snoise(vec3(p * 2.0 + 4.7, uTime * 0.1)));
   vec3 sq = vec3(dirW * 3.0 + curl * 0.4, rise * 4.0 - uTime * 0.22);
   float cloud = pow(1.0 - abs(snoise(sq)), 3.0) * 0.8 + pow(1.0 - abs(snoise(sq * 2.1 + 3.3)), 4.0) * 0.4;
   cloud *= 0.45 + 0.55 * snoise(vec3(dirW * 1.4, uTime * 0.06)); // thicker in some places
-  cloud *= smoothstep(0.0, 0.015, rise) * exp(-rise / 0.2);     // born at the surface, thins as it rises
+  cloud *= exp(-rise / 0.2);                                     // thins as it rises
+  // A dense layer hugging the surface, so the dust sits right on the planet.
+  cloud += exp(-rise / 0.035) * (0.55 + 0.45 * snoise(vec3(dirW * 6.0, uTime * 0.15)));
   cloud *= smoothstep(-0.35, 0.6, dirW.y);                       // rises off the top, not the sides
-  cloud *= 1.0 - inside;
+  // It spills a hair over the rim instead of stopping short of it.
+  cloud *= smoothstep(-0.025, 0.0, edgeDist);
   cloud = clamp(cloud, 0.0, 1.0);
 
   // Fine dust keeps to the heart of each cloud, with a rare larger mote.
@@ -164,7 +168,7 @@ void main() {
   // They gather where the beam is strongest and drift in loose, uneven currents.
   float air = smoothstep(-0.35, 0.75, snoise(vec3(p * 2.2 + curl * 0.35, uTime * 0.05)));
   float shaft = exp(-dot(tb, tb) / 0.075);
-  float glow = clamp(shaft + torch, 0.0, 1.0) * (1.0 - inside);
+  float glow = clamp(shaft + torch, 0.0, 1.0) * smoothstep(-0.025, 0.0, edgeDist);
   float fill = air * glow * 0.9;
   vec2 fcW = fc + (pw - p) * uResolution.y * uPixelRatio; // the pointer parts these too
   float pickC, pickD, pickE;
