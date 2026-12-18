@@ -16,7 +16,8 @@ void main() {
  * dark: its surface and atmosphere only catch the light when a pulse passes.
  * Pulses rise from the planet and ripple across the whole hero, bending the
  * contour lines as they go. Light is added up, then tone-mapped and dithered,
- * so bright edges roll off softly instead of clipping or banding.
+ * so bright edges roll off softly instead of clipping or banding. Steam curls
+ * up off the planet in the brand's colors, and glows as each pulse passes.
  */
 export const fragmentShader = /* glsl */ `
 precision highp float;
@@ -33,7 +34,6 @@ uniform vec2  uResolution;
 uniform float uPixelRatio;      // keeps lines about one CSS pixel wide on any screen
 uniform vec3  uPulseAge;        // seconds since each of three pulses started
 uniform vec3  uPulseStrength;   // 0 = slot unused
-uniform vec3  uPulseSeed;       // a random shape for each pulse
 uniform float uSpin;            // planet rotation in radians; the pointer can fling it
 uniform float uPointerSpeed;    // 0..1, how fast the pointer is moving
 
@@ -64,56 +64,10 @@ float hash(vec2 p) {
   return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
 }
 
-// Everything one pulse contributes at distance d from the planet's center.
-struct Wave {
-  float front;  // crisp leading edge
-  float frontB; // the same edge, a hair behind: split like light through a prism
-  float frontC;
-  float glowLong; // slower glow, so the planet's surface lingers after a wave
-  float echoes; // thinner rings trailing it
-  float wake;   // soft glow left behind
-  float bend;   // signed push used to bend the contour lines
-};
-
-void addPulse(inout Wave w, vec2 p, vec2 dir, float d, float age, float strength, float seed, float start, float px) {
-  if (strength <= 0.0) return;
-  float travel = age * WAVE_SPEED;
-
-  // No perfect circles: the front wobbles with direction and is bent by the
-  // space it moves through, more the farther it has travelled. Noise is
-  // sampled on the unit direction, so there's no seam anywhere around the ring.
-  float wobble = snoise(vec3(dir * 1.7, seed + age * 0.3)) * 0.65
-               + snoise(vec3(dir * 4.3, seed * 1.9 + age * 0.55)) * 0.25
-               + snoise(vec3(dir * 11.0, seed * 2.7 + age * 0.9)) * 0.1;
-  float medium = snoise(vec3(p * 1.6, seed * 0.37 + uTime * 0.15));
-  float offset = wobble * (0.012 + 0.075 * travel) + medium * 0.035 * travel;
-
-  float r = start + travel + offset;
-  float behind = r - d;
-
-  // Thickness and brightness change along the front, and it breaks into arcs
-  // that dissolve unevenly as it ages, instead of fading as one ring.
-  float grain = snoise(vec3(dir * 3.1, seed * 3.3 + age * 0.4));
-  float thick = 0.55 + 0.9 * (0.5 + 0.5 * grain);
-  float breakup = snoise(vec3(dir * 2.4 + p * 0.8, seed * 5.1 + age * 0.35));
-  float dissolve = smoothstep(-0.55 + age * 0.32, 0.25 + age * 0.32, breakup);
-
-  float life = strength * smoothstep(0.0, 0.12, age) * exp(-age * 0.5) * dissolve;
-  float edge = (px * 1.2 + 0.0015) * thick;
-  w.front += exp(-pow(behind / edge, 2.0)) * life;
-  w.frontB += exp(-pow((behind - 0.007 * thick) / (edge * 1.3), 2.0)) * life;
-  w.frontC += exp(-pow((behind - 0.015 * thick) / (edge * 1.7), 2.0)) * life;
-  // Echoes drift apart from the front, so they never run perfectly parallel.
-  float e = 0.0;
-  for (int k = 1; k <= 3; k++) {
-    float fk = float(k);
-    float drift = wobble * 0.02 * fk * travel;
-    e += exp(-pow((behind - fk * 0.03 - drift) / (edge * 0.8), 2.0)) * pow(0.5, fk);
-  }
-  w.echoes += e * life;
-  w.wake += smoothstep(0.0, 0.03, behind) * exp(-behind * 3.5) * life;
-  w.glowLong += smoothstep(0.0, 0.05, behind) * exp(-behind * 1.3) * life;
-  w.bend += sin(behind * 95.0) * exp(-pow(behind / 0.06, 2.0)) * life;
+// How much one pulse is glowing right now: a quick swell, then a slow fade.
+float surgeOf(float age, float strength) {
+  if (strength <= 0.0) return 0.0;
+  return strength * smoothstep(0.0, 0.35, age) * exp(-age * 0.8);
 }
 
 void main() {
@@ -133,28 +87,26 @@ void main() {
   float aa = fwidth(d);
   float inside = 1.0 - smoothstep(R - aa, R + aa, d);
 
-  // The pointer disturbs the waves like a finger in water: they bulge around it
-  // and break up a little, more when it moves fast.
+  // The pointer stirs the steam like a hand through vapor: it parts around the
+  // cursor and churns, more when it moves fast.
   vec2 toM = p - m;
   float near = exp(-dot(toM, toM) / 0.018) * uPointerStrength;
   float stir = 0.035 + 0.11 * uPointerSpeed;
   vec2 churn = vec2(snoise(vec3(toM * 16.0, uTime * 2.5)), snoise(vec3(toM * 16.0 + 9.3, uTime * 2.5)));
   vec2 pw = p + (normalize(toM + 1e-5) * stir + churn * 0.012 * (1.0 + 3.0 * uPointerSpeed)) * near;
   float dw = length(pw - C);
-
-  Wave w = Wave(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-  float start = R * 0.35; // pulses begin inside the planet, so they light it first
   vec2 dirW = (pw - C) / max(dw, 1e-4);
-  addPulse(w, pw, dirW, dw, uPulseAge.x, uPulseStrength.x, uPulseSeed.x, start, px);
-  addPulse(w, pw, dirW, dw, uPulseAge.y, uPulseStrength.y, uPulseSeed.y, start, px);
-  addPulse(w, pw, dirW, dw, uPulseAge.z, uPulseStrength.z, uPulseSeed.z, start, px);
-  // Rings thin out as they travel away from the planet.
-  float reach = exp(-max(d - R, 0.0) * 0.9);
+
+  // Pulses no longer draw rings. Each one is a surge of energy that swells
+  // and fades, making the planet and its steam flare together.
+  float surge = surgeOf(uPulseAge.x, uPulseStrength.x)
+              + surgeOf(uPulseAge.y, uPulseStrength.y)
+              + surgeOf(uPulseAge.z, uPulseStrength.z);
 
   vec3 light = vec3(0.0);
 
   // ---- The flat field, bent by passing waves. ----
-  vec2 pb = p + dir * w.bend * 0.014;
+  vec2 pb = p;
   float dm = length(p - m);
   float lift = exp(-dm * dm * 9.0) * uPointerStrength;
   vec2 q = vec2(fbm(vec3(pb * 1.1, t)), fbm(vec3(pb * 1.1 + 5.2, t)));
@@ -165,17 +117,11 @@ void main() {
   float fade = smoothstep(0.0, 0.6, vUv.y) * (1.0 - 0.35 * smoothstep(0.6, 1.0, vUv.y));
   float energy = 0.45 + 0.35 * uIntensity;
   // The wake makes the lines glow for a moment as it passes over them.
-  float fieldLines = (minor * 0.08 + major * 0.2) * fade * (energy + w.wake * reach * 2.5) + lift * minor * 0.15;
+  float fieldLines = (minor * 0.08 + major * 0.2) * fade * energy + lift * minor * 0.15;
   vec3 fieldTint = mix(uColor, uColorB, smoothstep(-0.2, 0.6, p.y));
   light += fieldTint * fieldLines * (1.0 - inside);
 
   // ---- The rings, outside the planet. Pale at the front, brand color behind. ----
-  float out_ = (1.0 - inside) * reach;
-  light += mix(uColorC, vec3(1.0), 0.25) * w.front * 0.85 * out_;
-  light += uColorB * w.frontB * 0.7 * out_;
-  light += uColor * w.frontC * 0.6 * out_;
-  light += uColor * w.echoes * 0.55 * out_;
-  light += uColorB * w.wake * 0.12 * out_;
 
   // ---- The planet. ----
   vec2 sp = fromC / R;
@@ -198,16 +144,15 @@ void main() {
   float land = smoothstep(-0.02, 0.12, hs);
   float surfaceLines = contour(hs * 9.0, 1.0) * smoothstep(0.0, 0.35, z);
 
-  // Where the pulse is on the surface right now.
-  float hit = clamp(w.front * 1.2 + w.echoes * 0.6 + w.wake * 0.9 + w.glowLong * 0.45, 0.0, 1.5);
+  // How lit the surface is by the current surge.
+  float hit = surge * 0.8;
 
   // Always there, but barely: enough to see it turning.
   vec3 surface = uColor * surfaceLines * 0.045 * (0.35 + ndl);
   // Lit by the pulse: lines in two hues, with land glowing faintly beneath.
   vec3 lineHue = mix(uColor, uColorB, land);
   surface += lineHue * surfaceLines * hit * (0.35 + 0.65 * ndl) * 0.9;
-  surface += mix(uColor, uColorB, 0.5) * land * w.wake * 0.05;
-  surface += mix(uColorC, vec3(1.0), 0.4) * w.front * surfaceLines * 0.6;
+  surface += mix(uColor, uColorB, 0.5) * land * surge * 0.04;
 
   // Atmosphere: a thin limb that's brightest toward the sun, and flares when a ring crosses it.
   float fres = pow(1.0 - z, 4.0);
@@ -215,8 +160,7 @@ void main() {
   // The atmosphere breathes: its brightness shifts slowly around the limb.
   float breathe = 0.7 + 0.6 * (0.5 + 0.5 * snoise(vec3(dir * 2.6, uTime * 0.22)));
   vec3 limb = mix(uColor, uColorB, sunSide) * fres * (0.08 + 0.28 * sunSide) * breathe;
-  float atEdge = exp(-pow((d - R) / 0.02, 2.0));
-  limb += mix(uColorB, uColorC, 0.5) * fres * (w.front + w.frontB + w.wake + w.glowLong * 0.4) * 1.5;
+  limb += mix(uColorB, uColorC, 0.5) * fres * surge * 1.1;
 
   light += (surface + limb) * inside;
 
@@ -224,8 +168,32 @@ void main() {
   float above = max(d - R, 0.0);
   float haze = exp(-above / 0.012) * 0.18 + exp(-above / 0.12) * 0.05;
   haze *= (1.0 - inside) * (0.5 + 0.5 * smoothstep(-0.6, 0.9, dot(dir, normalize(sun.xy)))) * breathe;
-  haze *= 1.0 + 2.5 * (w.front + w.wake) * atEdge + 1.2 * w.wake;
+  haze *= 1.0 + 1.4 * surge;
   light += mix(uColorB, uColor, 0.4) * haze;
+
+  // ---- Steam rising off the planet. ----
+  // Wisps flow outward from the surface and curl as they rise. They're
+  // ridged noise, so they read as thin streaks of vapor rather than fog.
+  float rise = max(dw - R, 0.0);
+  vec2 curl = vec2(snoise(vec3(p * 2.2, uTime * 0.12)), snoise(vec3(p * 2.2 + 4.7, uTime * 0.12)));
+  vec3 sq = vec3(dirW * 3.2 + curl * 0.35, rise * 5.0 - uTime * 0.32);
+  // Sharp ridges: high powers keep the wisps thin and crisp-edged.
+  float wisp = pow(1.0 - abs(snoise(sq)), 7.0);
+  float wisp2 = pow(1.0 - abs(snoise(sq * vec3(2.1, 2.1, 1.6) + 3.3)), 9.0);
+  float plume = 0.45 + 0.55 * snoise(vec3(dir * 1.4, uTime * 0.07)); // where the steam is thickest
+  float steam = (wisp * 0.9 + wisp2 * 0.55) * plume;
+  steam *= smoothstep(0.0, 0.02, rise) * exp(-rise / 0.19);   // born at the surface, thins as it rises
+  steam *= smoothstep(-0.35, 0.6, dir.y);                      // rises off the top, not the sides
+  steam *= (1.0 - inside) * breathe;
+  // Vivid color by density: the brand hue at the thin edges, the turned hue in
+  // the body, and a pale hot core where wisps are densest.
+  float dense = clamp(steam * 2.2, 0.0, 1.0);
+  vec3 steamTint = mix(uColor, uColorB, smoothstep(0.15, 0.6, dense));
+  steamTint = mix(steamTint, uColorC, smoothstep(0.7, 1.0, dense) * 0.7);
+  // Rising steam shifts slowly from the turned hue back to the brand hue.
+  steamTint = mix(steamTint, uColor, smoothstep(0.05, 0.3, rise) * 0.5);
+  float steamGlow = 0.55 + 1.5 * surge;
+  light += steamTint * steam * steamGlow;
 
   // Faint dot grid in screen space: a nod to graph paper.
   vec2 cell = mod(gl_FragCoord.xy, 24.0) - 12.0;

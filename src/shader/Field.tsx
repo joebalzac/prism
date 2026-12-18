@@ -59,8 +59,6 @@ function Surface({ state, color, background, reduced, freezePulseAt }: Props & {
     pulses.current.slot = (i + 1) % 3;
     u.uPulseAge.value.setComponent(i, 0);
     u.uPulseStrength.value.setComponent(i, strength);
-    // Every pulse gets its own shape.
-    u.uPulseSeed.value.setComponent(i, Math.random() * 100);
   };
 
   const uniforms = useMemo(
@@ -78,7 +76,6 @@ function Surface({ state, color, background, reduced, freezePulseAt }: Props & {
       // Reduced motion gets one pulse frozen mid-sweep, so the sphere still shows.
       uPulseAge: { value: new THREE.Vector3(frozen ? freezePulseAt : reduced ? 1.4 : 99, 99, 99) },
       uPulseStrength: { value: new THREE.Vector3(frozen || reduced ? 1 : 0, 0, 0) },
-      uPulseSeed: { value: new THREE.Vector3(4.2, 11.7, 23.9) },
       uSpin: { value: 0 },
       uPointerSpeed: { value: 0 },
     }),
