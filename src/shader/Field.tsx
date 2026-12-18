@@ -43,6 +43,17 @@ function Surface({ state, color, background, reduced }: Props & { reduced: boole
   const material = useRef<THREE.ShaderMaterial>(null!);
   const { size, gl, invalidate } = useThree();
   const pointer = useRef({ x: 0.5, y: 0.6, target: 0, strength: 0 });
+  // Three pulse slots, reused round-robin. The first pulse comes soon after load.
+  const pulses = useRef({ next: 0.5, slot: 0 });
+
+  const firePulse = (strength: number) => {
+    const u = material.current?.uniforms;
+    if (!u) return;
+    const i = pulses.current.slot;
+    pulses.current.slot = (i + 1) % 3;
+    u.uPulseAge.value.setComponent(i, 0);
+    u.uPulseStrength.value.setComponent(i, strength);
+  };
 
   const uniforms = useMemo(
     () => ({
@@ -54,6 +65,9 @@ function Surface({ state, color, background, reduced }: Props & { reduced: boole
       uPointerStrength: { value: 0 },
       uResolution: { value: new THREE.Vector2(1, 1) },
       uPixelRatio: { value: 1 },
+      // Reduced motion gets one pulse frozen mid-sweep, so the sphere still shows.
+      uPulseAge: { value: new THREE.Vector3(reduced ? 0.85 : 99, 99, 99) },
+      uPulseStrength: { value: new THREE.Vector3(reduced ? 1 : 0, 0, 0) },
     }),
     // Created once; later changes go straight to the uniforms below.
     [],
@@ -72,6 +86,16 @@ function Surface({ state, color, background, reduced }: Props & { reduced: boole
     invalidate();
   }, [size, gl, uniforms, invalidate]);
 
+  // An answer landing sends one strong pulse, then the rhythm starts over.
+  const prevState = useRef(state);
+  useEffect(() => {
+    if (!reduced && state === "done" && prevState.current !== "done") {
+      firePulse(1.3);
+      pulses.current.next = 3.2;
+    }
+    prevState.current = state;
+  }, [state, reduced]);
+
   // The canvas sits behind the content, so listen on the window.
   useEffect(() => {
     if (reduced) return;
@@ -83,10 +107,19 @@ function Surface({ state, color, background, reduced }: Props & { reduced: boole
       pointer.current.target = e.clientY < r.bottom ? 1 : 0;
     };
     const onLeave = () => (pointer.current.target = 0);
+    // A click on the hero's background sends a pulse. Clicks on controls don't.
+    const onDown = (e: PointerEvent) => {
+      const r = el.getBoundingClientRect();
+      if (e.clientY > r.bottom) return;
+      if ((e.target as Element | null)?.closest("a, button, input, label, select, textarea")) return;
+      firePulse(1);
+    };
     window.addEventListener("pointermove", onMove, { passive: true });
+    window.addEventListener("pointerdown", onDown, { passive: true });
     document.addEventListener("pointerleave", onLeave);
     return () => {
       window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerdown", onDown);
       document.removeEventListener("pointerleave", onLeave);
     };
   }, [gl, reduced]);
@@ -97,12 +130,23 @@ function Surface({ state, color, background, reduced }: Props & { reduced: boole
     const target = state === "thinking" ? 1 : state === "done" ? 0.35 : 0;
 
     u.uTime.value += dt;
+
     u.uIntensity.value += (target - u.uIntensity.value) * (1 - Math.exp(-dt * 3));
 
     const p = pointer.current;
     p.strength += (p.target - p.strength) * (1 - Math.exp(-dt * 4));
     u.uPointer.value.lerp({ x: p.x, y: p.y } as THREE.Vector2, 1 - Math.exp(-dt * 6));
     u.uPointerStrength.value = p.strength;
+
+    // Pulses age every frame; a new one starts on a rhythm that quickens while thinking.
+    if (reduced) return;
+    u.uPulseAge.value.addScalar(dt);
+    pulses.current.next -= dt;
+    if (pulses.current.next <= 0) {
+      const thinking = state === "thinking";
+      firePulse(thinking ? 0.8 : 1);
+      pulses.current.next = thinking ? 1.5 : 4;
+    }
   });
 
   return (

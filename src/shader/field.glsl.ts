@@ -10,9 +10,12 @@ void main() {
 `;
 
 /**
- * A topographic field: contour lines of slowly moving, domain-warped noise.
- * Contours read as precise and technical, like a map or a chart, rather than
- * as decoration. Every visual parameter is a uniform React can drive.
+ * A topographic field with a sphere hidden behind the headline.
+ *
+ * Pulses spread out from the center like sonar. Where a wave passes, it lights
+ * up a large sphere: its rim, and contour lines wrapped around its surface.
+ * Once the waves have passed, the sphere fades back into the flat field.
+ * Every visual parameter is a uniform React can drive.
  */
 export const fragmentShader = /* glsl */ `
 precision highp float;
@@ -25,10 +28,16 @@ uniform vec2  uPointer;         // 0..1 in canvas space
 uniform float uPointerStrength; // eases in and out with movement
 uniform vec2  uResolution;
 uniform float uPixelRatio;      // keeps lines about one CSS pixel wide on any screen
+uniform vec3  uPulseAge;        // seconds since each of three pulses started
+uniform vec3  uPulseStrength;   // 0 = slot unused
 
 varying vec2 vUv;
 
 ${simplexNoise3D}
+
+const vec2  SPHERE_CENTER = vec2(0.0, 0.04);
+const float SPHERE_RADIUS = 0.44;
+const float WAVE_SPEED    = 0.42; // canvas heights per second
 
 float fbm(vec3 p) {
   float sum = 0.0;
@@ -47,41 +56,94 @@ float contour(float x, float width) {
   return 1.0 - smoothstep(0.0, fwidth(x) * width * uPixelRatio, d);
 }
 
+// One pulse at distance d from the center.
+// x: the thin bright wavefront. y: the glow it leaves behind, which decays.
+vec2 pulse(float d, float age, float strength) {
+  if (strength <= 0.0) return vec2(0.0);
+  float r = age * WAVE_SPEED;
+  float behind = r - d;
+  float front = exp(-pow(behind / 0.03, 2.0));
+  float wake = smoothstep(0.0, 0.04, behind) * exp(-behind * 2.6);
+  float life = strength * smoothstep(0.0, 0.2, age) * exp(-age * 0.75);
+  return vec2(front, wake) * life;
+}
+
+vec2 pulses(float d) {
+  return pulse(d, uPulseAge.x, uPulseStrength.x)
+       + pulse(d, uPulseAge.y, uPulseStrength.y)
+       + pulse(d, uPulseAge.z, uPulseStrength.z);
+}
+
 void main() {
   float aspect = uResolution.x / uResolution.y;
   vec2 p = vec2((vUv.x - 0.5) * aspect, vUv.y - 0.5);
   vec2 m = vec2((uPointer.x - 0.5) * aspect, uPointer.y - 0.5);
 
-  // The pointer raises the terrain under it, so lines bend around the cursor.
+  float t = uTime * (0.025 + 0.09 * uIntensity);
+
+  vec2 fromCenter = p - SPHERE_CENTER;
+  float d = length(fromCenter);
+  vec2 wave = pulses(d);
+  float reveal = clamp(wave.x + wave.y, 0.0, 1.0);
+
+  // ---- The flat field: quieter than before, so the sphere can lead. ----
   float dm = length(p - m);
   float lift = exp(-dm * dm * 9.0) * uPointerStrength;
 
-  float t = uTime * (0.025 + 0.09 * uIntensity);
-
-  // Domain warping: noise displaced by more noise gives organic, flowing shapes.
   vec2 q = vec2(fbm(vec3(p * 1.1, t)), fbm(vec3(p * 1.1 + 5.2, t)));
-  float h = fbm(vec3(p * 1.35 + q * 0.65, t * 0.7)) + lift * 0.3;
+  // The wavefront nudges the terrain, so the lines ripple as it passes.
+  float h = fbm(vec3(p * 1.35 + q * 0.65, t * 0.7)) + lift * 0.3 + wave.x * 0.05;
 
   float x = h * 15.0;
   float minor = contour(x, 1.1);
   float major = contour(x / 5.0, 1.4);
 
-  // Fade toward the bottom so content below stays calm and readable.
   float fade = smoothstep(0.0, 0.6, vUv.y) * (1.0 - 0.35 * smoothstep(0.6, 1.0, vUv.y));
-  float energy = 0.55 + 0.45 * uIntensity;
+  float energy = 0.5 + 0.4 * uIntensity;
+  float terrain = (minor * 0.1 + major * 0.24) * fade * energy + lift * minor * 0.5;
 
-  float a = (minor * 0.16 + major * 0.38) * fade * energy;
-  a += lift * minor * 0.55;
+  // ---- The sphere, lit only where a wave has reached it. ----
+  float inside = 1.0 - smoothstep(SPHERE_RADIUS - fwidth(d) * 1.5, SPHERE_RADIUS, d);
+  vec2 sp = fromCenter / SPHERE_RADIUS;
+  float z = sqrt(max(0.0, 1.0 - dot(sp, sp)));
+  vec3 n = vec3(sp, z);
+
+  // Light leans toward the pointer, so the ball turns to face you.
+  vec3 light = normalize(vec3(mix(vec2(-0.45, 0.55), (m - SPHERE_CENTER) * 2.0, uPointerStrength), 0.8));
+  float diffuse = max(dot(n, light), 0.0);
+  float rim = pow(1.0 - z, 2.4);
+
+  // The same terrain, wrapped onto the ball and turning slowly.
+  float ca = cos(uTime * 0.05), sa = sin(uTime * 0.05);
+  vec3 sn = vec3(ca * n.x + sa * n.z, n.y, -sa * n.x + ca * n.z);
+  float hs = fbm(sn * 1.3 + vec3(0.0, 0.0, t * 0.6));
+  float lines = contour(hs * 7.0, 1.0);
+  // Lines near the edge get dense; fade them so the rim reads cleanly.
+  lines *= smoothstep(0.0, 0.25, z);
+
+  float sphere = (rim * 1.25 + lines * (0.12 + 0.42 * diffuse) + diffuse * 0.08) * reveal * inside;
+  // A thin silhouette at the edge, brightest under the wavefront.
+  float edge = exp(-pow((d - SPHERE_RADIUS) / (fwidth(d) * 1.6 + 0.0015), 2.0));
+  sphere += edge * (wave.x * 0.9 + wave.y * 0.5);
+
+  // Outside the ball, the wave is a faint ring that thins as it travels.
+  float ring = wave.x * 0.32 * (1.0 - inside) * exp(-max(d - SPHERE_RADIUS, 0.0) * 1.8);
+
+  // The ball hides the flat field behind it while it's lit.
+  terrain *= 1.0 - inside * reveal * 0.85;
+
+  // ---- Compose. Highlights lean toward white, the way light does. ----
+  vec3 highlight = mix(uColor, vec3(1.0), 0.35);
+  vec3 col = mix(uBg, uColor, clamp(terrain, 0.0, 1.0));
+  col = mix(col, highlight, clamp(sphere + ring, 0.0, 1.0));
 
   // Faint dot grid in screen space: a nod to graph paper.
   vec2 cell = mod(gl_FragCoord.xy, 24.0) - 12.0;
   float dotMask = 1.0 - smoothstep(0.7, 1.5, length(cell));
+  col += dotMask * 0.025 * fade;
 
-  vec3 col = mix(uBg, uColor, clamp(a, 0.0, 1.0));
-  col += dotMask * 0.03 * fade;
-
-  // A soft glow behind the headline that brightens while the agent thinks.
-  float halo = exp(-pow(length(p - vec2(0.0, 0.12)), 2.0) * 2.6) * (0.05 + 0.1 * uIntensity);
+  // A soft glow behind the headline that breathes with each pulse.
+  float halo = exp(-pow(d, 2.0) * 3.0) * (0.03 + 0.08 * uIntensity + 0.08 * reveal);
   col = mix(col, uColor, halo);
 
   gl_FragColor = vec4(col, 1.0);
