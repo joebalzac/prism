@@ -33,6 +33,7 @@ uniform vec2  uResolution;
 uniform float uPixelRatio;      // keeps lines about one CSS pixel wide on any screen
 uniform vec3  uPulseAge;        // seconds since each of three pulses started
 uniform vec3  uPulseStrength;   // 0 = slot unused
+uniform vec3  uPulseSeed;       // a random shape for each pulse
 uniform float uSpin;            // planet rotation in radians; the pointer can fling it
 uniform float uPointerSpeed;    // 0..1, how fast the pointer is moving
 
@@ -74,23 +75,44 @@ struct Wave {
   float bend;   // signed push used to bend the contour lines
 };
 
-void addPulse(inout Wave w, float d, float age, float strength, float start, float px) {
+void addPulse(inout Wave w, vec2 p, vec2 dir, float d, float age, float strength, float seed, float start, float px) {
   if (strength <= 0.0) return;
-  float r = start + age * WAVE_SPEED;
+  float travel = age * WAVE_SPEED;
+
+  // No perfect circles: the front wobbles with direction and is bent by the
+  // space it moves through, more the farther it has travelled. Noise is
+  // sampled on the unit direction, so there's no seam anywhere around the ring.
+  float wobble = snoise(vec3(dir * 1.7, seed + age * 0.3)) * 0.65
+               + snoise(vec3(dir * 4.3, seed * 1.9 + age * 0.55)) * 0.25
+               + snoise(vec3(dir * 11.0, seed * 2.7 + age * 0.9)) * 0.1;
+  float medium = snoise(vec3(p * 1.6, seed * 0.37 + uTime * 0.15));
+  float offset = wobble * (0.012 + 0.075 * travel) + medium * 0.035 * travel;
+
+  float r = start + travel + offset;
   float behind = r - d;
-  float life = strength * smoothstep(0.0, 0.12, age) * exp(-age * 0.55);
-  float edge = px * 1.2 + 0.0015;
+
+  // Thickness and brightness change along the front, and it breaks into arcs
+  // that dissolve unevenly as it ages, instead of fading as one ring.
+  float grain = snoise(vec3(dir * 3.1, seed * 3.3 + age * 0.4));
+  float thick = 0.55 + 0.9 * (0.5 + 0.5 * grain);
+  float breakup = snoise(vec3(dir * 2.4 + p * 0.8, seed * 5.1 + age * 0.35));
+  float dissolve = smoothstep(-0.55 + age * 0.32, 0.25 + age * 0.32, breakup);
+
+  float life = strength * smoothstep(0.0, 0.12, age) * exp(-age * 0.5) * dissolve;
+  float edge = (px * 1.2 + 0.0015) * thick;
   w.front += exp(-pow(behind / edge, 2.0)) * life;
-  w.frontB += exp(-pow((behind - 0.007) / (edge * 1.3), 2.0)) * life;
-  w.frontC += exp(-pow((behind - 0.015) / (edge * 1.7), 2.0)) * life;
-  w.glowLong += smoothstep(0.0, 0.05, behind) * exp(-behind * 1.3) * life;
+  w.frontB += exp(-pow((behind - 0.007 * thick) / (edge * 1.3), 2.0)) * life;
+  w.frontC += exp(-pow((behind - 0.015 * thick) / (edge * 1.7), 2.0)) * life;
+  // Echoes drift apart from the front, so they never run perfectly parallel.
   float e = 0.0;
   for (int k = 1; k <= 3; k++) {
     float fk = float(k);
-    e += exp(-pow((behind - fk * 0.03) / (edge * 0.8), 2.0)) * pow(0.5, fk);
+    float drift = wobble * 0.02 * fk * travel;
+    e += exp(-pow((behind - fk * 0.03 - drift) / (edge * 0.8), 2.0)) * pow(0.5, fk);
   }
   w.echoes += e * life;
   w.wake += smoothstep(0.0, 0.03, behind) * exp(-behind * 3.5) * life;
+  w.glowLong += smoothstep(0.0, 0.05, behind) * exp(-behind * 1.3) * life;
   w.bend += sin(behind * 95.0) * exp(-pow(behind / 0.06, 2.0)) * life;
 }
 
@@ -122,9 +144,10 @@ void main() {
 
   Wave w = Wave(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
   float start = R * 0.35; // pulses begin inside the planet, so they light it first
-  addPulse(w, dw, uPulseAge.x, uPulseStrength.x, start, px);
-  addPulse(w, dw, uPulseAge.y, uPulseStrength.y, start, px);
-  addPulse(w, dw, uPulseAge.z, uPulseStrength.z, start, px);
+  vec2 dirW = (pw - C) / max(dw, 1e-4);
+  addPulse(w, pw, dirW, dw, uPulseAge.x, uPulseStrength.x, uPulseSeed.x, start, px);
+  addPulse(w, pw, dirW, dw, uPulseAge.y, uPulseStrength.y, uPulseSeed.y, start, px);
+  addPulse(w, pw, dirW, dw, uPulseAge.z, uPulseStrength.z, uPulseSeed.z, start, px);
   // Rings thin out as they travel away from the planet.
   float reach = exp(-max(d - R, 0.0) * 0.9);
 
@@ -170,7 +193,8 @@ void main() {
   vec3 sun = normalize(vec3(mix(vec2(-0.55, 0.7), m - C, 0.25 * uPointerStrength), 0.5));
   float ndl = max(dot(n, sun), 0.0);
 
-  float hs = fbm(nr * 2.1);
+  // The surface drifts slowly on its own, like weather.
+  float hs = fbm(nr * 2.1 + vec3(0.0, 0.0, uTime * 0.025));
   float land = smoothstep(-0.02, 0.12, hs);
   float surfaceLines = contour(hs * 9.0, 1.0) * smoothstep(0.0, 0.35, z);
 
@@ -188,7 +212,9 @@ void main() {
   // Atmosphere: a thin limb that's brightest toward the sun, and flares when a ring crosses it.
   float fres = pow(1.0 - z, 4.0);
   float sunSide = smoothstep(-0.4, 0.9, dot(normalize(sp + 1e-4), normalize(sun.xy)));
-  vec3 limb = mix(uColor, uColorB, sunSide) * fres * (0.08 + 0.28 * sunSide);
+  // The atmosphere breathes: its brightness shifts slowly around the limb.
+  float breathe = 0.7 + 0.6 * (0.5 + 0.5 * snoise(vec3(dir * 2.6, uTime * 0.22)));
+  vec3 limb = mix(uColor, uColorB, sunSide) * fres * (0.08 + 0.28 * sunSide) * breathe;
   float atEdge = exp(-pow((d - R) / 0.02, 2.0));
   limb += mix(uColorB, uColorC, 0.5) * fres * (w.front + w.frontB + w.wake + w.glowLong * 0.4) * 1.5;
 
@@ -197,7 +223,7 @@ void main() {
   // Haze just outside the limb: tight and bright, then wide and faint.
   float above = max(d - R, 0.0);
   float haze = exp(-above / 0.012) * 0.18 + exp(-above / 0.12) * 0.05;
-  haze *= (1.0 - inside) * (0.5 + 0.5 * smoothstep(-0.6, 0.9, dot(dir, normalize(sun.xy))));
+  haze *= (1.0 - inside) * (0.5 + 0.5 * smoothstep(-0.6, 0.9, dot(dir, normalize(sun.xy)))) * breathe;
   haze *= 1.0 + 2.5 * (w.front + w.wake) * atEdge + 1.2 * w.wake;
   light += mix(uColorB, uColor, 0.4) * haze;
 
