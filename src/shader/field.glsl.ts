@@ -12,10 +12,10 @@ void main() {
 /**
  * A topographic field with a sphere hidden behind the headline.
  *
- * The sphere is always there, as a dark shadow that hides the field behind it.
- * Pulses spread out from its center like sonar, and stay inside it: where a
- * wave passes, the rim and the contour lines wrapped around its surface light
- * up like current, then fade back to shadow.
+ * The sphere is invisible until a pulse finds it. Pulses spread out from its
+ * center like sonar and stay inside it: where a wave passes, the rim and the
+ * contour lines wrapped around its surface light up like current, then go
+ * dark again. Bring the cursor near and you pull arcs of current out of it.
  * Every visual parameter is a uniform React can drive.
  */
 export const fragmentShader = /* glsl */ `
@@ -75,6 +75,27 @@ vec2 pulses(float d) {
        + pulse(d, uPulseAge.z, uPulseStrength.z);
 }
 
+// One jagged arc of current from a to b. Thin bright core, soft glow.
+float bolt(vec2 p, vec2 a, vec2 b, float seed) {
+  vec2 ab = b - a;
+  float len = length(ab);
+  if (len < 1e-4) return 0.0;
+  vec2 dir = ab / len;
+  vec2 nrm = vec2(-dir.y, dir.x);
+  vec2 ap = p - a;
+  float s = dot(ap, dir) / len;
+  if (s < 0.0 || s > 1.0) return 0.0;
+  // Two octaves of noise along the arc, redrawn quickly so it crackles.
+  float jag = snoise(vec3(s * len * 14.0, seed, uTime * 7.0)) * 0.7
+            + snoise(vec3(s * len * 40.0, seed + 3.1, uTime * 11.0)) * 0.3;
+  float offset = jag * len * 0.22 * sin(3.14159 * s); // pinned at both ends
+  float dist = abs(dot(ap, nrm) - offset);
+  float px = 1.0 / uResolution.y;
+  float core = exp(-pow(dist / (px * 1.4 * uPixelRatio + 0.0008), 2.0));
+  float glow = exp(-dist / 0.018) * 0.3;
+  return (core + glow) * (1.0 - 0.4 * s);
+}
+
 void main() {
   float aspect = uResolution.x / uResolution.y;
   vec2 p = vec2((vUv.x - 0.5) * aspect, vUv.y - 0.5);
@@ -86,6 +107,29 @@ void main() {
   float d = length(fromCenter);
   vec2 wave = pulses(d);
   float reveal = clamp(wave.x + wave.y, 0.0, 1.0);
+
+  // ---- Current the cursor pulls out of the sphere. ----
+  vec2 toPointer = m - SPHERE_CENTER;
+  float pointerDist = length(toPointer);
+  vec2 anchor = SPHERE_CENTER + toPointer / max(pointerDist, 1e-4) * SPHERE_RADIUS;
+  float gap = pointerDist - SPHERE_RADIUS;
+  // Strongest right at the surface, gone once the cursor is far away.
+  float pull = uPointerStrength * (1.0 - smoothstep(0.0, 0.42, gap)) * step(0.0, gap);
+  // It flickers, and surges when a pulse reaches the edge.
+  vec2 edgeWave = pulses(SPHERE_RADIUS);
+  pull *= (0.7 + 0.3 * snoise(vec3(uTime * 9.0, 0.0, 0.0))) * (1.0 + 1.6 * (edgeWave.x + edgeWave.y));
+  float arcs = 0.0;
+  if (pull > 0.001) {
+    arcs = bolt(p, anchor, m, 1.0)
+         + bolt(p, anchor, m + vec2(0.012, -0.008), 7.0) * 0.6
+         + bolt(p, anchor, m + vec2(-0.01, 0.011), 13.0) * 0.4;
+    arcs *= pull;
+  }
+  // Inside the sphere, the cursor lights the surface around it.
+  float pointerInside = uPointerStrength * (1.0 - step(0.0, gap));
+  float touch = exp(-pow(length(p - m) / 0.13, 2.0)) * pointerInside * 0.9
+              + exp(-pow(length(p - anchor) / 0.1, 2.0)) * pull * 0.8;
+  reveal = clamp(reveal + touch, 0.0, 1.0);
 
   // ---- The flat field: quieter than before, so the sphere can lead. ----
   float dm = length(p - m);
@@ -100,7 +144,7 @@ void main() {
 
   float fade = smoothstep(0.0, 0.6, vUv.y) * (1.0 - 0.35 * smoothstep(0.6, 1.0, vUv.y));
   float energy = 0.5 + 0.4 * uIntensity;
-  float terrain = (minor * 0.1 + major * 0.24) * fade * energy + lift * minor * 0.5;
+  float terrain = (minor * 0.1 + major * 0.24) * fade * energy + lift * minor * 0.22;
 
   // ---- The sphere, lit only where a wave has reached it. ----
   float inside = 1.0 - smoothstep(SPHERE_RADIUS - fwidth(d) * 1.5, SPHERE_RADIUS, d);
@@ -128,22 +172,20 @@ void main() {
   // A thin silhouette just inside the edge, brightest when a wave reaches it.
   float edge = exp(-pow((d - SPHERE_RADIUS + 0.002) / (fwidth(d) * 1.6 + 0.0015), 2.0)) * inside;
   sphere += edge * (wave.x * 0.9 + wave.y * 0.5);
-  // Between pulses the rim barely shows, so the shape is felt more than seen.
-  sphere += rim * 0.05 * inside;
-
-  // The ball is solid: it always hides the flat field behind it.
+  // Lit parts of the ball hide the flat field behind them; unlit, it's not there.
 
   // ---- Compose. Highlights lean toward white, the way light does. ----
   vec3 highlight = mix(uColor, vec3(1.0), 0.35);
-  vec3 col = mix(uBg, uColor, clamp(terrain * (1.0 - inside), 0.0, 1.0));
-  // Its shadow: darker than the page, so it reads even when unlit.
-  col = mix(col, uBg * 0.45, inside * 0.85);
+  float hidden = inside * reveal;
+  vec3 col = mix(uBg, uColor, clamp(terrain * (1.0 - hidden), 0.0, 1.0));
   col = mix(col, highlight, clamp(sphere, 0.0, 1.0));
+  // The arcs live outside the ball, so they're never clipped by it.
+  col = mix(col, mix(highlight, vec3(1.0), 0.4), clamp(arcs * (1.0 - inside), 0.0, 1.0));
 
   // Faint dot grid in screen space: a nod to graph paper.
   vec2 cell = mod(gl_FragCoord.xy, 24.0) - 12.0;
   float dotMask = 1.0 - smoothstep(0.7, 1.5, length(cell));
-  col += dotMask * 0.025 * fade * (1.0 - inside);
+  col += dotMask * 0.025 * fade * (1.0 - hidden);
 
   // A soft glow behind the headline that breathes with each pulse.
   float halo = exp(-pow(d, 2.0) * 3.0) * (0.03 + 0.08 * uIntensity + 0.08 * reveal * inside);
