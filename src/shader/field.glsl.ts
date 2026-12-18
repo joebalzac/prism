@@ -12,9 +12,10 @@ void main() {
 /**
  * A topographic field with a sphere hidden behind the headline.
  *
- * Pulses spread out from the center like sonar. Where a wave passes, it lights
- * up a large sphere: its rim, and contour lines wrapped around its surface.
- * Once the waves have passed, the sphere fades back into the flat field.
+ * The sphere is always there, as a dark shadow that hides the field behind it.
+ * Pulses spread out from its center like sonar, and stay inside it: where a
+ * wave passes, the rim and the contour lines wrapped around its surface light
+ * up like current, then fade back to shadow.
  * Every visual parameter is a uniform React can drive.
  */
 export const fragmentShader = /* glsl */ `
@@ -35,9 +36,9 @@ varying vec2 vUv;
 
 ${simplexNoise3D}
 
-const vec2  SPHERE_CENTER = vec2(0.0, 0.04);
-const float SPHERE_RADIUS = 0.44;
-const float WAVE_SPEED    = 0.42; // canvas heights per second
+const vec2  SPHERE_CENTER = vec2(0.0, 0.02);
+const float SPHERE_RADIUS = 0.56;
+const float WAVE_SPEED    = 0.5;  // canvas heights per second
 
 float fbm(vec3 p) {
   float sum = 0.0;
@@ -91,8 +92,7 @@ void main() {
   float lift = exp(-dm * dm * 9.0) * uPointerStrength;
 
   vec2 q = vec2(fbm(vec3(p * 1.1, t)), fbm(vec3(p * 1.1 + 5.2, t)));
-  // The wavefront nudges the terrain, so the lines ripple as it passes.
-  float h = fbm(vec3(p * 1.35 + q * 0.65, t * 0.7)) + lift * 0.3 + wave.x * 0.05;
+  float h = fbm(vec3(p * 1.35 + q * 0.65, t * 0.7)) + lift * 0.3;
 
   float x = h * 15.0;
   float minor = contour(x, 1.1);
@@ -121,29 +121,32 @@ void main() {
   // Lines near the edge get dense; fade them so the rim reads cleanly.
   lines *= smoothstep(0.0, 0.25, z);
 
+  // The wavefront itself runs along the lines like current: brighter and whiter.
+  float current = lines * wave.x * 1.4;
   float sphere = (rim * 1.25 + lines * (0.12 + 0.42 * diffuse) + diffuse * 0.08) * reveal * inside;
-  // A thin silhouette at the edge, brightest under the wavefront.
-  float edge = exp(-pow((d - SPHERE_RADIUS) / (fwidth(d) * 1.6 + 0.0015), 2.0));
+  sphere += current * inside;
+  // A thin silhouette just inside the edge, brightest when a wave reaches it.
+  float edge = exp(-pow((d - SPHERE_RADIUS + 0.002) / (fwidth(d) * 1.6 + 0.0015), 2.0)) * inside;
   sphere += edge * (wave.x * 0.9 + wave.y * 0.5);
+  // Between pulses the rim barely shows, so the shape is felt more than seen.
+  sphere += rim * 0.05 * inside;
 
-  // Outside the ball, the wave is a faint ring that thins as it travels.
-  float ring = wave.x * 0.32 * (1.0 - inside) * exp(-max(d - SPHERE_RADIUS, 0.0) * 1.8);
-
-  // The ball hides the flat field behind it while it's lit.
-  terrain *= 1.0 - inside * reveal * 0.85;
+  // The ball is solid: it always hides the flat field behind it.
 
   // ---- Compose. Highlights lean toward white, the way light does. ----
   vec3 highlight = mix(uColor, vec3(1.0), 0.35);
-  vec3 col = mix(uBg, uColor, clamp(terrain, 0.0, 1.0));
-  col = mix(col, highlight, clamp(sphere + ring, 0.0, 1.0));
+  vec3 col = mix(uBg, uColor, clamp(terrain * (1.0 - inside), 0.0, 1.0));
+  // Its shadow: darker than the page, so it reads even when unlit.
+  col = mix(col, uBg * 0.45, inside * 0.85);
+  col = mix(col, highlight, clamp(sphere, 0.0, 1.0));
 
   // Faint dot grid in screen space: a nod to graph paper.
   vec2 cell = mod(gl_FragCoord.xy, 24.0) - 12.0;
   float dotMask = 1.0 - smoothstep(0.7, 1.5, length(cell));
-  col += dotMask * 0.025 * fade;
+  col += dotMask * 0.025 * fade * (1.0 - inside);
 
   // A soft glow behind the headline that breathes with each pulse.
-  float halo = exp(-pow(d, 2.0) * 3.0) * (0.03 + 0.08 * uIntensity + 0.08 * reveal);
+  float halo = exp(-pow(d, 2.0) * 3.0) * (0.03 + 0.08 * uIntensity + 0.08 * reveal * inside);
   col = mix(col, uColor, halo);
 
   gl_FragColor = vec4(col, 1.0);
